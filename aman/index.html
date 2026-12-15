@@ -61,9 +61,13 @@ main{padding:12px;max-width:760px;margin:0 auto}
 .prow small{color:var(--mute)}.prow .amt{font-weight:700}.prow .amt.neg{color:var(--purple)}
 
 /* tabs / filters */
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 10px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 10px}
 .tabs button{padding:12px 6px;border-radius:12px;background:var(--card);border:1.5px solid var(--line);font-weight:700}
 .tabs button i{font-style:normal;font-weight:500;color:var(--mute);margin-left:4px}
+.tabs button{font-size:.92rem;padding:12px 4px}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}
+.btn.ok{background:var(--green);color:#042010;box-shadow:0 3px 0 #1c8a44}
+.btn.ok:active{transform:translateY(2px);box-shadow:0 1px 0 #1c8a44}
 .tabs button.on{background:var(--or);border-color:var(--or);color:#fff}.tabs button.on i{color:#ffe2cc}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
 .stats div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 8px}.stats small{display:block;color:var(--mute);font-size:.68rem}.stats b{font-size:.92rem}
@@ -175,8 +179,9 @@ main{padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(
   <main>
     <section class="card today" id="today"></section>
     <div class="tabs">
-      <button data-tab="camp">Camp Registration<i id="nCamp"></i></button>
-      <button data-tab="battle">Battle Registration<i id="nBattle"></i></button>
+      <button data-tab="camp">Camp<i id="nCamp"></i></button>
+      <button data-tab="battle">Battle<i id="nBattle"></i></button>
+      <button data-tab="viewer">Viewers<i id="nViewer"></i></button>
     </div>
     <div class="stats" id="stats"></div>
     <div class="filters" id="filters"></div>
@@ -210,7 +215,7 @@ let toastT; function toast(m){const t=$('#toast');t.textContent=m;t.classList.re
 /* ======================= state ======================= */
 let URL_ = (ENDPOINT.startsWith('https://') ? ENDPOINT : '') || LS.get('adm_url','');
 let token = LS.get('adm_token','');
-let snap = LS.get('adm_snap',{camp:[],battle:[],payments:[],at:''});   // last copy from Google Sheet
+let snap = LS.get('adm_snap',{camp:[],battle:[],viewer:[],payments:[],at:''});   // last copy from Google Sheet
 let outbox = LS.get('adm_outbox',[]);                                  // changes not yet confirmed by the sheet
 let tab = LS.get('adm_tab','camp'), filter = 'all', query = '', repDay = '', openId = null, todayOpen = false;
 const shotCache = {};
@@ -242,7 +247,7 @@ async function sync(){
     const l = await api({action:'list',token});
     if(!l.ok){ if(l.error==='auth') return logout('Session expired. Login again.'); throw new Error(l.error) }
     const ids = new Set(sent.map(o=>o.id));
-    snap = {camp:l.camp,battle:l.battle,payments:l.payments,at:l.now};
+    snap = {camp:l.camp||[],battle:l.battle||[],viewer:l.viewer||[],payments:l.payments||[],at:l.now};
     outbox = outbox.filter(o=>!ids.has(o.id));
     LS.set('adm_snap',snap); LS.set('adm_outbox',outbox);
   }catch(e){ netErr=true; console.warn(e) }
@@ -256,9 +261,9 @@ function pushOp(op){
 
 /* ======================= derive (snapshot + pending changes) ======================= */
 function derive(){
-  let camp=snap.camp.map(r=>({...r,type:'camp'})), battle=snap.battle.map(r=>({...r,type:'battle'}));
+  let camp=(snap.camp||[]).map(r=>({...r,type:'camp'})), battle=(snap.battle||[]).map(r=>({...r,type:'battle'})), viewer=(snap.viewer||[]).map(r=>({...r,type:'viewer'}));
   let pays=snap.payments.map(p=>({...p})); const idx={};
-  camp.forEach(r=>idx['camp:'+r.id]=r); battle.forEach(r=>idx['battle:'+r.id]=r);
+  camp.forEach(r=>idx['camp:'+r.id]=r); battle.forEach(r=>idx['battle:'+r.id]=r); viewer.forEach(r=>idx['viewer:'+r.id]=r);
   const pendIds=new Set(), dels=new Set();
   outbox.forEach(op=>{
     const b=idx[op.type+':'+op.bid];
@@ -273,11 +278,11 @@ function derive(){
     else if(op.op==='del'){ dels.add(op.type+':'+op.bid) }
   });
   if(dels.size){   // deleted bookings vanish instantly on screen, before the sheet confirms
-    camp=camp.filter(r=>!dels.has('camp:'+r.id)); battle=battle.filter(r=>!dels.has('battle:'+r.id));
+    camp=camp.filter(r=>!dels.has('camp:'+r.id)); battle=battle.filter(r=>!dels.has('battle:'+r.id)); viewer=viewer.filter(r=>!dels.has('viewer:'+r.id));
     pays=pays.filter(p=>!dels.has(p.type+':'+p.bid)); dels.forEach(k=>{ delete idx[k] });
   }
-  [camp,battle].forEach(a=>a.forEach(r=>{ r.due=Math.max(0,r.total-r.paid-r.discount); r.st=stOf(r); }));
-  return {camp,battle,pays,idx};
+  [camp,battle,viewer].forEach(a=>a.forEach(r=>{ r.due=Math.max(0,r.total-r.paid-r.discount); r.st=stOf(r); }));
+  return {camp,battle,viewer,pays,idx};
 }
 function stOf(r){
   const due=r.total-r.paid-r.discount;
@@ -287,6 +292,8 @@ function stOf(r){
   return 'due';
 }
 const LBL={slot:'Slot booked',due:'On the spot · due',partial:'Partial',paid:'Paid',less:'Paid · less'};
+const TYPE={camp:'Camp',battle:'Battle',viewer:'Viewer'};
+const lbl = (r,t) => (t||r.type)==='viewer' && r.st==='due' ? 'Requested · unpaid' : LBL[r.st];
 const MODE={online:'Online',spot:'On the spot',slot:'Slot booking'};
 
 /* ======================= render ======================= */
@@ -301,27 +308,30 @@ function renderToday(){
   const list = D.pays.filter(p=>!p.void && istDay(p.ts||p.time)===day).sort((a,b)=>String(b.ts||b.time).localeCompare(String(a.ts||a.time)));
   const pays = list.filter(p=>p.kind==='pay'), discs=list.filter(p=>p.kind==='discount');
   const sum = a => a.reduce((s,p)=>s+p.amount,0);
-  const camp = sum(pays.filter(p=>p.type==='camp')), bat = sum(pays.filter(p=>p.type==='battle'));
+  const camp = sum(pays.filter(p=>p.type==='camp')), bat = sum(pays.filter(p=>p.type==='battle')), vw = sum(pays.filter(p=>p.type==='viewer'));
   const by={}; pays.forEach(p=>{const m=p.method||'other'; by[m]=(by[m]||0)+p.amount});
-  const newC = D.camp.filter(r=>istDay(r.ts)===day).length, newB = D.battle.filter(r=>istDay(r.ts)===day).length;
-  const dueAll = [...D.camp,...D.battle].reduce((s,r)=>s+r.due,0);
+  const newC = D.camp.filter(r=>istDay(r.ts)===day).length, newB = D.battle.filter(r=>istDay(r.ts)===day).length, newV = D.viewer.filter(r=>istDay(r.ts)===day).length;
+  const dueAll = [...D.camp,...D.battle,...D.viewer].reduce((s,r)=>s+r.due,0);
   $('#today').innerHTML =
     '<h2><span>'+(day===istDay(new Date().toISOString())?'Today':'Report')+' · payment report</span><input type="date" id="repDate" value="'+day+'"></h2>'
     +'<div class="big num">'+inr(sum(pays))+'</div><div class="sub" style="color:var(--mute);font-size:.82rem">collected in '+pays.length+' payment'+(pays.length===1?'':'s')+'</div>'
-    +'<div class="grid3"><div class="mini"><small>Camp</small><b class="num">'+inr(camp)+'</b></div><div class="mini"><small>Battle</small><b class="num">'+inr(bat)+'</b></div><div class="mini"><small>New regs</small><b class="num">'+newC+' + '+newB+'</b></div></div>'
-    +'<div class="grid3"><div class="mini"><small>Less given</small><b class="num" style="color:var(--purple)">'+inr(sum(discs))+'</b></div><div class="mini"><small>Total due (all)</small><b class="num" style="color:var(--red)">'+inr(dueAll)+'</b></div><div class="mini"><small>Entries</small><b class="num">'+list.length+'</b></div></div>'
+    +'<div class="grid3"><div class="mini"><small>Camp</small><b class="num">'+inr(camp)+'</b></div><div class="mini"><small>Battle</small><b class="num">'+inr(bat)+'</b></div><div class="mini"><small>Viewers</small><b class="num">'+inr(vw)+'</b></div></div>'
+    +'<div class="grid3"><div class="mini"><small>New regs (C+B+V)</small><b class="num">'+newC+' + '+newB+' + '+newV+'</b></div><div class="mini"><small>Less given</small><b class="num" style="color:var(--purple)">'+inr(sum(discs))+'</b></div><div class="mini"><small>Total due (all)</small><b class="num" style="color:var(--red)">'+inr(dueAll)+'</b></div></div>'
     +(Object.keys(by).length?'<div class="meth">'+Object.keys(by).map(m=>esc(m)+' '+inr(by[m])).join(' · ')+'</div>':'')
     +'<button class="btn ghost sm" id="tgToday" style="margin-top:10px">'+(todayOpen?'Hide':'Show')+' payments ('+list.length+')</button>'
     +(todayOpen?'<div class="plist">'+(list.length?list.map(p=>
-      '<div class="prow" data-open="'+esc(p.type+':'+p.bid)+'"><div><b>'+esc(p.name)+'</b><br><small>'+(p.type==='camp'?'Camp':'Battle')+' · '+esc(p.method)+' · '+fmt(p.ts||p.time)+'</small></div><div class="amt num'+(p.kind==='discount'?' neg':'')+'">'+(p.kind==='discount'?'less ':'')+inr(p.amount)+'</div></div>').join(''):'<div class="empty">No payments</div>')+'</div>':'');
+      '<div class="prow" data-open="'+esc(p.type+':'+p.bid)+'"><div><b>'+esc(p.name)+'</b><br><small>'+esc(TYPE[p.type]||p.type)+' · '+esc(p.method)+' · '+fmt(p.ts||p.time)+'</small></div><div class="amt num'+(p.kind==='discount'?' neg':'')+'">'+(p.kind==='discount'?'less ':'')+inr(p.amount)+'</div></div>').join(''):'<div class="empty">No payments</div>')+'</div>':'');
 }
 function renderTabs(){
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
-  $('#nCamp').textContent=D.camp.length; $('#nBattle').textContent=D.battle.length;
+  $('#nCamp').textContent=D.camp.length; $('#nBattle').textContent=D.battle.length; $('#nViewer').textContent=D.viewer.length;
   const rows=D[tab], sum=k=>rows.reduce((s,r)=>s+r[k],0);
   $('#stats').innerHTML = '<div><small>Registered</small><b class="num">'+rows.length+'</b></div><div><small>Collected</small><b class="num">'+inr(sum('paid'))+'</b></div><div><small>Due</small><b class="num" style="color:var(--red)">'+inr(sum('due'))+'</b></div><div><small>Less given</small><b class="num" style="color:var(--purple)">'+inr(sum('discount'))+'</b></div>';
   const cnt={all:rows.length}; ['slot','due','partial','paid','less'].forEach(k=>cnt[k]=rows.filter(r=>r.st===k).length);
-  const F=[['all','All'],['slot','Slot'],['due','On the spot due'],['partial','Partial'],['paid','Paid'],['less','Less / discount']];
+  const F = tab==='viewer'
+    ? [['all','All'],['due','Requested · unpaid'],['paid','Paid'],['less','Less / discount']]
+    : [['all','All'],['slot','Slot'],['due','On the spot due'],['partial','Partial'],['paid','Paid'],['less','Less / discount']];
+  if(!F.some(x=>x[0]===filter)) filter='all';
   $('#filters').innerHTML=F.map(([k,l])=>'<button data-f="'+k+'" class="'+(filter===k?'on':'')+'">'+l+'<i>'+cnt[k]+'</i></button>').join('');
 }
 function renderList(){
@@ -330,7 +340,7 @@ function renderList(){
   rows.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));   // newest booking on top
   $('#list').innerHTML = rows.length ? rows.map(r=>
     '<div class="bk s-'+r.st+'" data-open="'+esc(tab+':'+r.id)+'"><div class="r1"><div><div class="nm">'+esc(r.name)+(r.pending?'<span class="pend"></span>':'')+'</div>'
-    +'<div class="sub">'+esc(r.phone)+(r.category?' · '+esc(r.category):'')+' · '+MODE[r.mode]+'</div></div><span class="badge">'+LBL[r.st]+'</span></div>'
+    +'<div class="sub">'+esc(r.phone)+(r.category?' · '+esc(r.category):'')+' · '+MODE[r.mode]+'</div></div><span class="badge">'+lbl(r,tab)+'</span></div>'
     +'<div class="r2 num"><div><small>Total</small>'+inr(r.total)+'</div><div><small>Paid</small>'+inr(r.paid)+'</div>'
     +(r.discount>0?'<div><small>Less</small><span class="lessTxt">'+inr(r.discount)+'</span></div>':'')
     +(r.due>0?'<div><small>Due</small><span class="dueTxt">'+inr(r.due)+'</span></div>':'')+'</div>'
@@ -348,11 +358,11 @@ function renderSheet(fresh){
   const keep={amt:($('#fAmt')||{}).value,met:($('#fMet')||{}).value,note:($('#fNote')||{}).value,nt:($('#fNt')||{}).value,focus:document.activeElement&&document.activeElement.id};
   const pays=D.pays.filter(p=>p.bid===r.id&&p.type===r.type).sort((a,b)=>String(a.ts||a.time).localeCompare(String(b.ts||b.time)));
   sh.innerHTML =
-    '<div class="hd"><div><h3>'+esc(r.name)+'</h3><span class="badge s-'+r.st+'" style="display:inline-block;margin-top:4px;font-size:.7rem;font-weight:800;padding:3px 9px;border-radius:30px;background:var(--card2)">'+LBL[r.st]+'</span></div><button class="ib" id="shClose">✕</button></div>'
+    '<div class="hd"><div><h3>'+esc(r.name)+'</h3><span class="badge s-'+r.st+'" style="display:inline-block;margin-top:4px;font-size:.7rem;font-weight:800;padding:3px 9px;border-radius:30px;background:var(--card2)">'+lbl(r)+'</span></div><button class="ib" id="shClose">✕</button></div>'
     +'<div class="kv"><span>ID</span><b>'+esc(r.id)+'</b><span>Phone</span><b><a href="tel:'+esc(r.phone)+'">'+esc(r.phone)+'</a> · <a href="https://wa.me/91'+esc(r.phone)+'" target="_blank" rel="noopener">WhatsApp</a></b>'
     +'<span>Email</span><b>'+esc(r.email)+'</b><span>City</span><b>'+esc(r.city||'-')+'</b>'
     +(r.category?'<span>Category</span><b>'+esc(r.category)+'</b>':'')
-    +'<span>Type</span><b>'+(r.type==='camp'?'Camp':'Battle')+' · '+MODE[r.mode]+'</b><span>Registered</span><b>'+fmt(r.ts)+'</b></div>'
+    +'<span>Type</span><b>'+(TYPE[r.type]||r.type)+' · '+MODE[r.mode]+'</b><span>Registered</span><b>'+fmt(r.ts)+'</b></div>'
     +'<div class="money num"><div><small>Total</small><b>'+inr(r.total)+'</b></div><div><small>Paid</small><b>'+inr(r.paid)+'</b></div><div><small>Less (discount)</small><b style="color:var(--purple)">'+inr(r.discount)+'</b></div><div><small>Due</small><b style="color:'+(r.due>0?'var(--red)':'var(--green)')+'">'+inr(r.due)+'</b></div></div>'
     +'<div class="sec">Payment history</div>'
     +(pays.length?pays.map(p=>'<div class="pl'+(p.void?' void':'')+'"><div><b class="num">'+(p.kind==='discount'?'Less ':'')+inr(p.amount)+'</b><small>'+esc(p.method)+' · '+fmt(p.ts||p.time)+(p.note?' · '+esc(p.note):'')+(p.pending?' · saving…':'')+'</small></div>'+(p.void?'<small>void</small>':'<button class="v" data-void="'+esc(p.pid)+'">Void</button>')+'</div>').join('')
@@ -360,6 +370,7 @@ function renderSheet(fresh){
     +(r.shot==='Yes'?'<button class="btn ghost sm" id="btnShot" style="margin-top:10px">View payment screenshot</button><div id="shotBox"></div>':'')
     +(r.due>0?
       '<div class="sec">Receive payment</div>'
+      +(r.type==='viewer'?'<div class="quick"><button class="btn ok" data-quick="cash">Paid · Cash '+inr(r.due)+'</button><button class="btn ok" data-quick="upi">Paid · UPI '+inr(r.due)+'</button></div>':'')
       +'<div class="chips"><button data-fill="'+r.due+'">Full '+inr(r.due)+'</button>'+(r.mode==='slot'||r.mode==='spot'?'':'')+'</div>'
       +'<div class="row"><input class="in" id="fAmt" type="number" inputmode="numeric" min="1" placeholder="Amount ₹" style="flex:1.2"><select class="in" id="fMet" style="flex:1"><option>cash</option><option>upi</option><option>other</option></select></div>'
       +'<input class="in" id="fNote" placeholder="Payment note (optional)" style="margin-top:8px">'
@@ -401,6 +412,11 @@ document.addEventListener('click',async e=>{
   if(t.id==='tgToday'){ todayOpen=!todayOpen; renderToday(); return }
   if(t.id==='shClose'||t.id==='back'){ closeSheet(); return }
   if(t.id==='btnDel'&&openId){ delBooking(openId); return }
+  if(t.dataset.quick&&openId&&D.idx[openId]){
+    const q=D.idx[openId]; if(q.due<=0) return;
+    pushOp({op:'pay',bid:q.id,type:q.type,amount:q.due,method:t.dataset.quick,note:''});
+    toast('Marked paid · '+t.dataset.quick+' '+inr(q.due)); return
+  }
   if(t.dataset.fill){ $('#fAmt').value=t.dataset.fill; hint(); return }
   const r=openId&&D.idx[openId];
   if(t.dataset.void&&r){ if(confirm('Void this payment entry?')) pushOp({op:'void',pid:t.dataset.void,bid:r.id,type:r.type}); return }
