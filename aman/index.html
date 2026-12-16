@@ -429,8 +429,9 @@ function openNew(){
     +sel('nCat','')+sel('nMode','')+sel('nVia',opt([['cash','Cash'],['upi','UPI']]))
     +'<div class="sec">Total fees: <b id="nTotal"></b></div>'
     +'<div class="sec">Amount paid ₹</div>'+inp('nPaid','0','number')
-    +'<div class="sec">Fees maaf ₹</div>'+inp('nDisc','0','number')
-    +'<div class="chips"><button id="nAll">Baaki sab maaf</button><button id="nDue">Baaki due rakho</button></div>'
+    +'<div class="sec">Fees waived ₹</div>'+inp('nDisc','0','number')
+    +'<label style="display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer"><input type="checkbox" id="nAll" style="width:22px;height:22px;accent-color:var(--or)"> Waive remaining fees</label>'
+    +'<label style="display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer"><input type="checkbox" id="nDue" checked style="width:22px;height:22px;accent-color:var(--or)"> Keep remaining as due</label>'
     +'<div id="nSum" style="margin:8px 0;font-weight:700"></div><button class="btn" id="nSave">Save &amp; send mail</button>';
   $('#nType').value=tab; nfType();
   $('#nf').classList.remove('hide'); $('#back').classList.remove('hide'); document.body.classList.add('lock');
@@ -446,8 +447,10 @@ function nfNums(){
   return {total,paid,disc,due:total-paid-disc};
 }
 function nfCalc(){
+  if($('#nAll').checked){ const x=nfNums(); $('#nDisc').value=Math.max(0,x.total-x.paid)||'' }
+  $('#nDisc').readOnly=$('#nAll').checked;
   const n=nfNums(); $('#nTotal').textContent=inr(n.total);
-  $('#nSum').textContent = n.due<0 ? 'Paid + maaf total se zyada hai' : 'Dues: '+inr(n.due)+(n.disc>0?' · '+Math.round(n.disc*1000/n.total)/10+'% off':'');
+  $('#nSum').textContent = n.due<0 ? 'Paid + waived is more than total fees' : 'Dues: '+inr(n.due)+(n.disc>0?' · '+Math.round(n.disc*1000/n.total)/10+'% off':'');
 }
 function closeNew(){ $('#nf').classList.add('hide'); if(!openId){ $('#back').classList.add('hide'); document.body.classList.remove('lock'); } }
 async function saveNew(btn){
@@ -456,26 +459,31 @@ async function saveNew(btn){
   if(rec.name.length<2) return toast('Enter name');
   if(!/^\d{10}$/.test(rec.phone)) return toast('10 digit phone');
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rec.email)) return toast('Valid email');
-  if(n.paid<0||n.disc<0||n.due<0) return toast('Amount check karo');
+  if(n.paid<0||n.disc<0||n.due<0) return toast('Check the amounts');
   btn.disabled=true; btn.textContent='Saving…';
   try{
     const r=await api({action:'adminRegister',token,rec});
     if(!r.ok){ if(r.error==='auth') return logout('Session expired. Login again.'); throw new Error(r.error) }
     if(r.status==='dup') toast('Already booked');
-    else if(r.status==='max') toast('Is phone par limit poori ho gayi');
+    else if(r.status==='max') toast('Booking limit reached for this phone');
     else { closeNew(); tab=rec.type; filter='all'; toast('Booking saved'); sync(); return }
-  }catch(e){ toast('Save nahi hua: '+e.message) }
+  }catch(e){ toast('Could not save: '+e.message) }
   btn.disabled=false; btn.textContent='Save & send mail';
 }
 document.addEventListener('click',e=>{
   const t=e.target.closest('button'); if(!t) return;
   if(t.id==='btnNew') openNew();
   if(t.id==='nfClose') closeNew();
-  if(t.id==='nAll'){ const n=nfNums(); $('#nDisc').value=Math.max(0,n.total-n.paid); nfCalc() }
-  if(t.id==='nDue'){ $('#nDisc').value=''; nfCalc() }
   if(t.id==='nSave') saveNew(t);
 });
 document.addEventListener('input',e=>{ if(e.target.id==='nPaid'||e.target.id==='nDisc') nfCalc() });
+document.addEventListener('change',e=>{
+  const id=e.target.id;
+  if(id==='nAll'||id==='nDue'){   // only one box stays ticked
+    const all = id==='nAll' ? e.target.checked : !e.target.checked;
+    $('#nAll').checked=all; $('#nDue').checked=!all; $('#nDisc').value=''; nfCalc();
+  }
+});
 document.addEventListener('change',e=>{ if(e.target.id==='nType') nfType(); else if(e.target.id==='nMode'||e.target.id==='nCat') nfCalc() });
 $('#back').addEventListener('click',()=>$('#nf').classList.add('hide'));
 
