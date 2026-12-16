@@ -370,12 +370,7 @@ html.closed #mySlotBtn{display:none!important}
   <label>Fees</label>
   <div class="price"><b id="vamt">₹200</b><span id="vAmtNote"></span></div>
 
-  <label>Payment mode <i>*</i></label>
-  <div class="opts">
-    <label><input type="radio" name="vmode" value="online" checked> Online</label>
-    <label><input type="radio" name="vmode" value="spot"> On the spot</label>
-  </div>
-  <p class="no hide" id="viewerLock">Online payment was available only until 26 Dec. Now only On the spot payment is available.</p>
+  <p class="no">Viewers registration is online payment only.</p>
 
   <div id="vOnlineBox">
     <div class="qr">
@@ -387,7 +382,6 @@ html.closed #mySlotBtn{display:none!important}
     <input type="file" id="v_shot" accept="image/*">
     <div class="err" id="vShotErr"></div>
   </div>
-  <div id="vSpotBox" class="hide no">On the spot payment: your registration is saved as soon as you submit the form. Fees (cash or UPI) are to be paid at the venue.</div>
 
   <button class="submit" type="submit" id="viewerBtn">Submit</button>
   <p class="warn"><b>Payment is non-refundable.</b></p>
@@ -425,7 +419,7 @@ const CFG = {
   late:{price:6000},                                        // Camp Online: 15 Dec ke baad automatic 6000
   spot:{until:'2026-12-15', before:4999, after:7000},       // Camp On the spot: 15 Dec tak 4999, uske baad automatic 7000
   viewer:{fee:200, dateLabel:'27 December 2026'},           // Viewers / Artist entry fees (dono category ka same) + date jo top chip me dikhegi
-  viewerOnlineUntil:'2026-12-26',                           // Viewers online payment 26 Dec tak (uske baad sirf On the spot)
+  viewerOnlineUntil:'2026-12-26',                           // Viewers registration (sirf online) 26 Dec tak
   slot:2000,                                                // Slot booking advance (baaki on the spot)
   battleOnlineUntil:'2026-12-26',                           // Battle online payment 26 Dec tak (27 Dec ko sirf On the spot)
   campEnd:'2026-12-21',                                     // Camp registration 21 Dec tak hi
@@ -445,7 +439,7 @@ const inr = n => '₹' + n.toLocaleString('en-IN');
 const today = () => new Date(Date.now()+19800000).toISOString().slice(0,10);   // India (IST) date
 const campClosed = () => today() > CFG.campEnd;
 const battleClosed = () => today() > CFG.battleEnd;
-const viewerClosed = battleClosed;   // Viewers registration Battle ke saath hi band hoti hai
+const viewerClosed = () => today() > CFG.viewerOnlineUntil;   // Viewers sirf online hai, isliye online band hote hi registration band
 const isClosed = () => campClosed() && battleClosed();   // dono band hone par poora page band
 const battleOnlineOpen = () => today() <= CFG.battleOnlineUntil;
 const viewerOnlineOpen = () => today() <= CFG.viewerOnlineUntil;
@@ -534,18 +528,15 @@ document.querySelectorAll('input[name=bmode]').forEach(r=>r.addEventListener('ch
 $('#b_cat').addEventListener('change',brefresh);
 
 // ---- Viewer price & mode ----
-function vmode(){const c=document.querySelector('input[name=vmode]:checked'); return c?c.value:'online'}
+const vmode = () => 'online';   // Viewers: sirf Online payment
 const viewerPrice = () => CFG.viewer.fee;
 function vrefresh(){
-  const p=viewerPrice(), online=vmode()==='online';
+  const p=viewerPrice();
   $('#vamt').textContent = inr(p);
-  $('#vAmtNote').textContent = online ? 'Online fees' : 'On the spot fees (cash or UPI at the venue)';
+  $('#vAmtNote').textContent = 'Online fees';
   $('#vQrAmt').textContent = 'Pay '+inr(p);
-  $('#vOnlineBox').classList.toggle('hide', !online);
-  $('#vSpotBox').classList.toggle('hide', online);
   if(typeof shotV!=='undefined') shotV.recheck();
 }
-document.querySelectorAll('input[name=vmode]').forEach(r=>r.addEventListener('change',vrefresh));
 
 // online band hone ke baad sirf On the spot
 function applyLock(){
@@ -553,11 +544,6 @@ function applyLock(){
     document.querySelectorAll('input[name=bmode][value=online]').forEach(x=>{x.disabled=true;x.checked=false});
     document.querySelector('input[name=bmode][value=spot]').checked=true;
     $('#battleLock').classList.remove('hide');
-  }
-  if(!viewerOnlineOpen()){
-    document.querySelectorAll('input[name=vmode][value=online]').forEach(x=>{x.disabled=true;x.checked=false});
-    document.querySelector('input[name=vmode][value=spot]').checked=true;
-    $('#viewerLock').classList.remove('hide');
   }
 }
 
@@ -720,12 +706,12 @@ $('#viewerForm').addEventListener('submit',e=>{
   const price = viewerPrice(), m = vmode();
   const g = n => f.elements[n].value.trim();
   if(ok){ const lim=checkLimits('viewer',g('name'),g('phone')); if(lim){ limitPopup(lim); return; } }
-  if(m==='online' && !shotOk(shotV,$('#v_shot'),price)) ok=false;
+  if(!shotOk(shotV,$('#v_shot'),price)) ok=false;
   if(!ok){ const bad=f.querySelector('.bad,.err:not(:empty)'); if(bad) bad.scrollIntoView({block:'center',behavior:'smooth'}); return; }
   const rec = {type:'viewer',name:g('name'),phone:g('phone'),email:g('email'),city:g('city'),
     category:g('category')==='artist'?'Artist':'Viewer',mode:m,amount:price,total:price,balance:0,
     status:'booked',id:newId(),time:new Date().toISOString()};
-  if(m==='online' && shotV.data){ rec.screenshot=shotV.data.dataUrl; rec.shotBytes=shotV.data.bytes; }
+  if(shotV.data){ rec.screenshot=shotV.data.dataUrl; rec.shotBytes=shotV.data.bytes; }
   store.add(rec);
   finish(rec);
 });
@@ -1061,6 +1047,7 @@ function applyCampClosed(){
   $('#hint').textContent = 'Camp registration is closed. Battle and Viewers registrations are open (online until 26 Dec, On the spot only on 27 Dec).';
   pick('battle');
 }
+if(viewerClosed()){ const vb=document.querySelector('.choose button[data-t=viewer]'); vb.disabled=true; vb.textContent='Viewers Registration Closed'; }
 if(!initClosed()){ applyLock(); refresh(); brefresh(); vrefresh(); showBooking(); applyCampClosed(); flushOutbox(); syncMine(); }
 </script>
 
