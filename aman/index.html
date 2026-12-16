@@ -186,6 +186,7 @@ main{padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(
     </div>
     <div class="stats" id="stats"></div>
     <div class="filters" id="filters"></div>
+    <div class="filters" id="mfilters"></div>
     <input class="in" id="q" type="search" placeholder="Search name, phone, ID, note…" style="margin-bottom:10px">
     <div id="list"></div>
   </main>
@@ -297,7 +298,21 @@ const LBL={slot:'Slot booked',due:'Due',partial:'Partial',paid:'Paid',less:'Paid
 const TYPE={camp:'Camp',battle:'Battle',viewer:'Viewer'};
 const lbl = (r,t) => (t||r.type)==='viewer' && r.st==='due' ? 'Requested · unpaid' : LBL[r.st];
 const MODE={online:'Online',spot:'On the spot',slot:'Slot booking'};
-const md = r => MODE[r.mode]+(r.via?' - '+(r.via==='cash'?'Cash':'UPI'):'');
+// Cash / UPI: pehle 'Pay by' column, phir payment entries, phir screenshot (purani bookings)
+function pm(r){
+  if(r.via) return [r.via];
+  const m=[...new Set(D.pays.filter(p=>!p.void&&p.kind==='pay'&&p.bid===r.id&&p.type===r.type&&(p.method==='cash'||p.method==='upi')).map(p=>p.method))];
+  if(r.shot==='Yes') return [...new Set(['upi',...m])];
+  if(m.length) return m;
+  return r.mode!=='spot' && r.note!=='Added by admin' ? ['cash'] : [];   // online/slot bina screenshot = cash
+}
+const PM={cash:'Cash',upi:'UPI'};
+const md = r => MODE[r.mode]+(pm(r).length?' - '+pm(r).map(x=>PM[x]).join(' + '):'');
+const tag = (txt,c) => '<span style="display:inline-block;margin:5px 6px 0 0;padding:3px 10px;border-radius:8px;border:1.5px solid '+c+';color:'+c+';font-size:.78rem;font-weight:800">'+txt+'</span>';
+const tags = r => tag(MODE[r.mode], r.mode==='spot'?'var(--red)':r.mode==='online'?'var(--blue)':'var(--amber)') + pm(r).map(x=>tag(PM[x], x==='cash'?'var(--green)':'var(--purple)')).join('');
+let mfilter='all';
+const MF=[['all','All modes'],['spot','On the spot'],['online','Online'],['slot','Slot booking'],['cash','Cash'],['upi','UPI']];
+const mHit = (r,k) => k==='all' || r.mode===k || pm(r).includes(k);
 
 /* ======================= render ======================= */
 let D=null;
@@ -339,11 +354,12 @@ function renderTabs(){
 }
 function renderList(){
   const q=query.trim().toLowerCase();
-  let rows=D[tab].filter(r=>(filter==='all'||r.st===filter)&&(!q||(r.name+' '+r.phone+' '+r.id+' '+r.note+' '+r.city).toLowerCase().includes(q)));
+  $('#mfilters').innerHTML=MF.map(([k,l])=>'<button data-m="'+k+'" class="'+(mfilter===k?'on':'')+'">'+l+'<i>'+D[tab].filter(r=>mHit(r,k)).length+'</i></button>').join('');
+  let rows=D[tab].filter(r=>(filter==='all'||r.st===filter)&&mHit(r,mfilter)&&(!q||(r.name+' '+r.phone+' '+r.id+' '+r.note+' '+r.city).toLowerCase().includes(q)));
   rows.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));   // newest booking on top
   $('#list').innerHTML = rows.length ? rows.map(r=>
     '<div class="bk s-'+r.st+'" data-open="'+esc(tab+':'+r.id)+'"><div class="r1"><div><div class="nm">'+esc(r.name)+(r.pending?'<span class="pend"></span>':'')+'</div>'
-    +'<div class="sub">'+esc(r.phone)+(r.category?' · '+esc(r.category):'')+' · '+md(r)+'</div></div><span class="badge">'+lbl(r,tab)+'</span></div>'
+    +'<div class="sub">'+esc(r.phone)+(r.category?' · '+esc(r.category):'')+'</div><div>'+tags(r)+'</div></div><span class="badge">'+lbl(r,tab)+'</span></div>'
     +'<div class="r2 num"><div><small>Total</small>'+inr(r.total)+'</div><div><small>Paid</small>'+inr(r.paid)+'</div>'
     +(r.discount>0?'<div><small>Less</small><span class="lessTxt">'+inr(r.discount)+'</span></div>':'')
     +(r.due>0?'<div><small>Due</small><span class="dueTxt">'+inr(r.due)+'</span></div>':'')+'</div>'
@@ -491,6 +507,7 @@ $('#back').addEventListener('click',()=>$('#nf').classList.add('hide'));
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-open]'); if(!t) return;
   if(t.dataset.tab){ tab=t.dataset.tab; LS.set('adm_tab',tab); filter='all'; render(); return }
+  if(t.dataset.m){ mfilter=t.dataset.m; renderList(); return }
   if(t.dataset.f){ filter=t.dataset.f; render(); return }
   if(t.dataset.del){ delBooking(t.dataset.del); return }
   if(t.dataset.open){ openBooking(t.dataset.open); return }
