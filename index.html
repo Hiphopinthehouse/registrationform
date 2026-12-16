@@ -436,7 +436,6 @@ const CFG = {
     both:  {label:'Both (Hip Hop + RYS)', online:1399, spot:1599}
   },
   key:'hhh6_bookings',
-  maxPerPhone:3,                                            // max bookings per phone number
   endpoint:'https://script.google.com/macros/s/AKfycbzgP0dhyEskf9HQsUak-T9YJMp70VCeRxuJIX9fr8p38JWd4CwG3-YEzySnijCFzZ6v/exec'                    // Google Apps Script Web app URL (ends with /exec)
 };
 const $ = s => document.querySelector(s);
@@ -600,19 +599,17 @@ const normName = n => String(n||'').toLowerCase().replace(/\s+/g,' ').trim();
 
 // ---- Duplicate / limit rules (checked on this device) ----
 // Same type (Camp or Battle) + same name + same phone  -> 'dup'
-// More than CFG.maxPerPhone bookings on one phone      -> 'max'
+// No limit on bookings per phone number
 // Bookings made on other devices are looked up from the Google Sheet in the background (see 'remote' below).
 function checkLimits(t,name,phone){
   const a = store.all().filter(r=>r.phone===phone).map(r=>({type:r.type,name:normName(r.name)}));
   (remote[phone]||[]).forEach(x=>{ if(!a.some(y=>y.type===x.type && y.name===x.name)) a.push({type:x.type,name:x.name}); });
   const key = normName(name);
   if(a.some(r=>r.type===t && r.name===key)) return 'dup';
-  if(a.length>=CFG.maxPerPhone) return 'max';
   return '';
 }
 function limitPopup(code){
-  if(code==='dup') popup('','Already booked. Please check your email.');
-  else popup('','Limit reached. A maximum of '+CFG.maxPerPhone+' slots can be booked per phone number.');
+  popup('','Already booked. Please check your email.');
 }
 
 // ---- Pop-up ----
