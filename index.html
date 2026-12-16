@@ -314,6 +314,11 @@ html.closed #mySlotBtn{display:none!important}
     <label><input type="radio" name="bmode" value="online" checked> Online</label>
     <label><input type="radio" name="bmode" value="spot"> On the spot</label>
   </div>
+  <label>Pay by <i>*</i></label>
+  <div class="opts">
+    <label><input type="radio" name="bpay" value="online" checked> Online (UPI)</label>
+    <label><input type="radio" name="bpay" value="cash"> Cash</label>
+  </div>
   <p class="no hide" id="battleLock">Online payment was available only until 26 Dec. Now only On the spot payment is available.</p>
 
   <div id="bOnlineBox">
@@ -511,6 +516,9 @@ document.querySelectorAll('input[name=mode],input[name=slotpay]').forEach(r=>r.a
 
 // ---- Battle price & mode ----
 function bmode(){const c=document.querySelector('input[name=bmode]:checked'); return c?c.value:'online'}
+function bpay(){const c=document.querySelector('input[name=bpay]:checked'); return c?c.value:'online'}
+// Battle: UPI chuna ho (Online ya On the spot) to QR + screenshot, Cash me nahi
+const battleNeedsShot = () => bpay()==='online';
 function battlePrice(){
   const k=$('#b_cat').value; if(!k||!CFG.battle[k]) return 0;
   return CFG.battle[k][bmode()==='spot'?'spot':'online'];
@@ -520,11 +528,15 @@ function brefresh(){
   $('#bamt').textContent = p ? inr(p) : '₹—';
   $('#bAmtNote').textContent = p ? (online?'Online fees'+(today()<=CFG.battleOnlineLabelUntil?' (till 30th Nov)':''):'On the spot fees') : 'Select a category first';
   $('#bQrAmt').textContent = p ? 'Pay '+inr(p) : '';
-  $('#bOnlineBox').classList.toggle('hide', !online);
-  $('#bSpotBox').classList.toggle('hide', online);
+  const needShot=battleNeedsShot();
+  $('#bOnlineBox').classList.toggle('hide', !needShot);
+  $('#bSpotBox').classList.toggle('hide', needShot);
+  $('#bSpotBox').textContent = online
+    ? 'Cash payment: your registration is saved as soon as you submit. Please pay '+(p?inr(p):'the fees')+' in cash to the organiser to confirm it.'
+    : 'On the spot payment: your registration is saved as soon as you submit the form. Fees are to be paid at the venue in cash.';
   if(typeof shotB!=='undefined') shotB.recheck();
 }
-document.querySelectorAll('input[name=bmode]').forEach(r=>r.addEventListener('change',brefresh));
+document.querySelectorAll('input[name=bmode],input[name=bpay]').forEach(r=>r.addEventListener('change',brefresh));
 $('#b_cat').addEventListener('change',brefresh);
 
 // ---- Viewer price & mode ----
@@ -612,7 +624,10 @@ function popup(title, bodyHtml, onOk){
 }
 
 // ---- My Slot (only on the device that made the booking) ----
+// Battle ke liye: mode (Online / On the spot) + UPI / Cash
+const battleModeText = b => (b.mode==='spot'?'On the spot':'Online')+(b.payVia==='cash'?' - Cash':' - UPI');
 function payText(b){
+  if(b.type==='battle' && b.payVia) return battleModeText(b)+' '+inr(b.amount)+(b.mode==='online' && b.payVia==='cash' ? ' (pay the organiser)' : '');
   if(b.mode==='slot') return b.payVia==='cash' ? 'Slot booking '+inr(b.amount)+' by cash (pay the organiser), '+inr(b.balance)+' balance at venue' : 'Slot booking '+inr(b.amount)+' paid, '+inr(b.balance)+' balance at venue';
   if(b.mode==='spot') return 'On the spot '+inr(b.amount);
   return 'Online '+inr(b.amount);
@@ -626,7 +641,7 @@ function liveText(b){
 }
 function slotLabel(b){
   const l=b.live; if(l && (+l.due||0)<=0) return 'Paid';
-  return (b.mode==='spot' || (b.mode==='slot' && b.payVia==='cash')) ? 'Booked: pay at venue' : 'Booked';
+  return ((b.mode==='spot' && !(b.type==='battle' && b.payVia==='online')) || b.payVia==='cash') ? 'Booked: pay at venue' : 'Booked';
 }
 function showBooking(){
   const all=store.all(), p=store.pend(), pendOn=!!(p && !campClosed()), btn=$('#mySlotBtn'), box=$('#mybooking');
@@ -688,12 +703,12 @@ $('#battleForm').addEventListener('submit',e=>{
   const price = battlePrice(), m = bmode();
   const g = n => f.elements[n].value.trim();
   if(ok){ const lim=checkLimits('battle',g('name'),g('phone')); if(lim){ limitPopup(lim); return; } }
-  if(price && m==='online' && !shotOk(shotB,$('#b_shot'),price)) ok=false;
+  if(price && battleNeedsShot() && !shotOk(shotB,$('#b_shot'),price)) ok=false;
   if(!ok){ const bad=f.querySelector('.bad,.err:not(:empty)'); if(bad) bad.scrollIntoView({block:'center',behavior:'smooth'}); return; }
   const rec = {type:'battle',name:g('name'),phone:g('phone'),email:g('email'),city:g('city'),
-    category:CFG.battle[g('category')].label,mode:m,amount:price,total:price,balance:0,
+    category:CFG.battle[g('category')].label,mode:m,payVia:bpay(),amount:price,total:price,balance:0,
     status:'booked',id:newId(),time:new Date().toISOString()};
-  if(m==='online' && shotB.data){ rec.screenshot=shotB.data.dataUrl; rec.shotBytes=shotB.data.bytes; }
+  if(battleNeedsShot() && shotB.data){ rec.screenshot=shotB.data.dataUrl; rec.shotBytes=shotB.data.bytes; }
   store.add(rec);
   finish(rec);
 });
@@ -847,12 +862,13 @@ function buildPdf(r,small){
     doc.setDrawColor(255,106,0); doc.setLineWidth(0.8); doc.line(20,y,190,y); y+=11;
     doc.setFontSize(11);
     const mtxt = r.mode==='spot'?'On the spot':(r.mode==='slot'?'Slot booking (installment)'+(r.payVia==='cash'?' - Cash':' - Online'):'Online');
+    const bt = r.type==='battle' && r.payVia;
     const rows = [['Booking ID',r.id],['Name',r.name],['Phone',r.phone],['Email',r.email],['City',r.city||'-']];
     if(r.type!=='camp') rows.push(['Category',r.category]);
-    rows.push(['Payment mode',mtxt]);
+    rows.push(['Payment mode',bt?battleModeText(r):mtxt]);
     if(r.mode==='slot') rows.push(['Paid now','Rs. '+r.amount],['Balance (at venue)','Rs. '+r.balance],['Total','Rs. '+r.total]);
     else rows.push(['Amount','Rs. '+r.amount]);
-    rows.push(['Status',r.mode==='spot'?'Booked (pay at venue)':(r.mode==='slot'?(r.payVia==='cash'?'Slot booked (cash to be paid to organiser, balance at venue)':'Slot booked (balance at venue)'):'Booked')]);
+    rows.push(['Status',(bt && r.mode==='online' && r.payVia==='cash')?'Booked (cash to be paid to organiser)':(bt && r.payVia==='online')?'Booked':r.mode==='spot'?'Booked (pay at venue)':(r.mode==='slot'?(r.payVia==='cash'?'Slot booked (cash to be paid to organiser, balance at venue)':'Slot booked (balance at venue)'):'Booked')]);
     rows.push(['Venue / Dates',r.type==='viewer'?'Patna, Bihar | '+CFG.viewer.dateLabel:'Patna, Bihar | 21-27 December 2026']);
     rows.forEach(([k,v])=>{
       doc.setFont(undefined,'bold'); doc.text(k+':',20,y);
