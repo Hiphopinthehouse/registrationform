@@ -93,7 +93,7 @@ html.intro-on .wrap{opacity:0;animation:fsw 0s 8s forwards}
 #closed{text-align:center;padding:30px 20px}
 #closed h2{font-size:2rem}
 #closed p{margin:10px auto 0;max-width:460px}
-html.closed #chooser,html.closed #campForm,html.closed #battleForm,html.closed #viewerForm,html.closed #done,html.closed #mybooking,html.closed .meta,html.closed .lead{display:none!important}
+html.closed #chooser,html.closed #campForm,html.closed #battleForm,html.closed #viewerForm,html.closed #done,html.closed #mFees{display:none!important}
 .opts label:has(input:disabled){opacity:.45;cursor:not-allowed}
 .choose button:disabled{opacity:.45;cursor:not-allowed}
 /* ---- Compact layout (less scrolling) ---- */
@@ -168,7 +168,6 @@ input[type=file]{padding:8px}
 #okPdf{background:#fff;color:#ff6a00;border:2px solid #ff6a00}
 #okDone{background:#ff6a00;color:#fff;border:0;box-shadow:0 3px 0 #c24f00}
 @media(prefers-reduced-motion:reduce){#ok .sh,#ok .cf{animation:none}#ok .tick circle,#ok .tick path{animation:none;stroke-dashoffset:0}}
-html.closed #mySlotBtn{display:none!important}
 </style>
 <script>document.documentElement.classList.add("intro-on")</script>
 </head>
@@ -394,9 +393,9 @@ html.closed #mySlotBtn{display:none!important}
 
 <section class="card done hide" id="done" aria-live="polite"></section>
 <section class="card hide" id="closed" aria-live="polite">
-  <h2>Thank You!</h2>
-  <p>Registrations for Hip Hop in the House 6th Edition are now closed. Thank you for being a part of this edition.</p>
-  <p>Registrations will open again for the next edition. See you there!</p>
+  <h2>Sorry, You’re Late!</h2>
+  <p>Online registration for Hip Hop in the House 6th Edition is now closed.</p>
+  <p>We’re sorry you missed it. See you at the next edition!</p>
 </section>
 
 </div>
@@ -441,9 +440,10 @@ const CFG = {
 const $ = s => document.querySelector(s);
 const inr = n => '₹' + n.toLocaleString('en-IN');
 const today = () => new Date(Date.now()+19800000).toISOString().slice(0,10);   // India (IST) date
-const campClosed = () => today() > CFG.campEnd;
-const battleClosed = () => today() > CFG.battleEnd;
-const viewerClosed = () => today() > CFG.viewerOnlineUntil;   // Viewers sirf online hai, isliye online band hote hi registration band
+const WEB_CLOSED = true;   // website se registration band. Wapas chalu karna ho to false.
+const campClosed = () => WEB_CLOSED || today() > CFG.campEnd;
+const battleClosed = () => WEB_CLOSED || today() > CFG.battleEnd;
+const viewerClosed = () => WEB_CLOSED || today() > CFG.viewerOnlineUntil;   // Viewers sirf online hai, isliye online band hote hi registration band
 const isClosed = () => campClosed() && battleClosed();   // dono band hone par poora page band
 const battleOnlineOpen = () => today() <= CFG.battleOnlineUntil;
 const viewerOnlineOpen = () => today() <= CFG.viewerOnlineUntil;
@@ -1050,6 +1050,9 @@ function initClosed(){
   if(!isClosed()) return false;
   document.documentElement.classList.add('closed');
   $('#closed').classList.remove('hide');
+  $('#mDate').textContent = '27 December 2026';
+  $('#lead').textContent = 'Performance night & battles.';
+  showBooking(); flushOutbox(); syncMine();   // jo pehle register kar chuke hain unka My Slot chalta rahe
   return true;
 }
 // Camp 21 Dec ke baad band, Battle 26 Dec tak chalega
