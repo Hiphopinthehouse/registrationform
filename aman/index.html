@@ -187,7 +187,9 @@ main{padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(
     <div class="stats" id="stats"></div>
     <div class="filters" id="filters"></div>
     <div class="filters" id="mfilters"></div>
+    <div class="filters hide" id="cfilters"></div>
     <input class="in" id="q" type="search" placeholder="Search name, phone, ID, note…" style="margin-bottom:10px">
+    <button class="btn ghost hide" id="btnExport" style="margin-bottom:10px"></button>
     <div id="list"></div>
   </main>
 </div>
@@ -197,6 +199,7 @@ main{padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(
 <div class="sheet hide" id="nf" style="z-index:45"></div>
 <div id="toast" class="hide"></div>
 
+<script src="jspdf.umd.min.js"></script>
 <script>
 /* ======================= CONFIG ======================= */
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbzgP0dhyEskf9HQsUak-T9YJMp70VCeRxuJIX9fr8p38JWd4CwG3-YEzySnijCFzZ6v/exec';   // Google Apps Script Web app URL (…/exec). Or type it once on the login screen.
@@ -316,6 +319,11 @@ const mHit = (r,k) => k==='all' || r.mode===k || pm(r).includes(k);
 
 /* ======================= render ======================= */
 let D=null;
+// Category filter (Battle / Viewers). "Both" wale Hip Hop aur RYS dono me aate hain.
+let cfilter='all';
+const CF={battle:[['all','All categories'],['Hip Hop','Hip Hop'],['RYS','RYS'],['Both','Both only']], viewer:[['all','All categories'],['Viewer','Viewer'],['Artist','Artist']]};
+const cHit = (r,k) => { const c=String(r.category||''); return k==='all' || c===k || (k==='Both'&&c.startsWith('Both')) || ((k==='Hip Hop'||k==='RYS')&&c.startsWith('Both')) };
+let shown=[];   // rows on screen = rows that go into the PDF
 function render(){
   if(!token) return;
   D=derive(); renderToday(); renderTabs(); renderList();
@@ -357,6 +365,15 @@ function renderList(){
   $('#mfilters').innerHTML=MF.map(([k,l])=>'<button data-m="'+k+'" class="'+(mfilter===k?'on':'')+'">'+l+'<i>'+D[tab].filter(r=>mHit(r,k)).length+'</i></button>').join('');
   let rows=D[tab].filter(r=>(filter==='all'||r.st===filter)&&mHit(r,mfilter)&&(!q||(r.name+' '+r.phone+' '+r.id+' '+r.note+' '+r.city).toLowerCase().includes(q)));
   rows.sort((a,b)=>String(b.ts).localeCompare(String(a.ts)));   // newest booking on top
+  const cats=CF[tab];
+  if(cats && !cats.some(x=>x[0]===cfilter)) cfilter='all';
+  $('#cfilters').classList.toggle('hide',!cats); $('#btnExport').classList.toggle('hide',!cats);
+  if(cats){
+    $('#cfilters').innerHTML=cats.map(([k,l])=>'<button data-c="'+k+'" class="'+(cfilter===k?'on':'')+'">'+l+'<i>'+D[tab].filter(r=>cHit(r,k)).length+'</i></button>').join('');
+    rows=rows.filter(r=>cHit(r,cfilter));
+  }
+  shown=rows;
+  if(cats){ $('#btnExport').textContent='⤓ Export PDF ('+rows.length+')'; $('#btnExport').disabled=!rows.length }
   $('#list').innerHTML = rows.length ? rows.map(r=>
     '<div class="bk s-'+r.st+'" data-open="'+esc(tab+':'+r.id)+'"><div class="r1"><div><div class="nm">'+esc(r.name)+(r.pending?'<span class="pend"></span>':'')+'</div>'
     +'<div class="sub">'+esc(r.phone)+(r.category?' · '+esc(r.category):'')+'</div><div>'+tags(r)+'</div></div><span class="badge">'+lbl(r,tab)+'</span></div>'
@@ -365,6 +382,68 @@ function renderList(){
     +(r.due>0?'<div><small>Due</small><span class="dueTxt">'+inr(r.due)+'</span></div>':'')+'</div>'
     +(r.note?'<div class="nt">📝 '+esc(r.note)+'</div>':'')+'<button class="del" data-del="'+esc(tab+':'+r.id)+'" aria-label="Delete booking">🗑</button></div>').join('')
     : '<div class="empty">No bookings found</div>';
+}
+
+/* ======================= PDF export (name, phone, email, payment) ======================= */
+function payCell(r){
+  const rs=n=>'Rs '+Math.round(n||0).toLocaleString('en-IN');
+  const t=[];
+  if(r.paid>0||r.due<=0) t.push('Paid '+rs(r.paid));
+  if(r.discount>0) t.push('Less '+rs(r.discount));
+  if(r.due>0) t.push('Due '+rs(r.due));
+  return t.join(', ');
+}
+// PDF ke built-in font me Hindi jaise letters nahi hote, isliye aisa text image banke jaata hai
+function textImg(text,widthMm){
+  const k=12, c=document.createElement('canvas'), x=c.getContext('2d');
+  c.width=Math.round(widthMm*k); c.height=Math.round(4.5*k);
+  x.font=Math.round(3.3*k)+'px system-ui,sans-serif'; x.textBaseline='middle'; x.fillStyle='#000';
+  x.fillText(text,0,c.height/2,c.width);
+  return c.toDataURL('image/png');
+}
+function exportPdf(){
+  if(!window.jspdf) return toast('PDF library not loaded. Check internet and reopen.');
+  if(!shown.length) return toast('No bookings to export');
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});
+  const COL=[['#',12],['Name',46],['Phone',27],['Email',60],['Payment',41]];
+  const pick=(list,k)=>(list.find(x=>x[0]===k)||['',''])[1];
+  const parts=[pick(CF[tab],cfilter)];
+  if(filter!=='all') parts.push(LBL[filter]);
+  if(mfilter!=='all') parts.push(pick(MF,mfilter));
+  if(query.trim()) parts.push('Search: '+query.trim().replace(/[^\x20-\x7e]/g,'?'));
+  const title='HHH6 - '+(tab==='battle'?'Battle':'Viewers')+' list';
+  let y;
+  const head=()=>{
+    doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text(title,12,14);
+    doc.setFont('helvetica','normal'); doc.setFontSize(9);
+    doc.text(parts.join(' | ')+' | Total: '+shown.length+' | '+fmt(new Date().toISOString()).replace(/[^\x20-\x7e]/g,' '),12,20);
+    doc.setFillColor(230,230,230); doc.rect(12,24,186,7,'F');
+    doc.setFont('helvetica','bold');
+    let x=12; COL.forEach(([n,w])=>{ doc.text(n,x+1.5,28.7); x+=w });
+    doc.setFont('helvetica','normal'); y=31;
+  };
+  head();
+  [...shown].sort((a,b)=>String(a.name).localeCompare(String(b.name))).forEach((r,i)=>{
+    const vals=[i+1,r.name,r.phone,r.email,payCell(r)].map(v=>String(v==null?'':v));
+    const cells=vals.map((v,j)=>/[^\x20-\x7e]/.test(v) ? {img:v} : {lines:doc.splitTextToSize(v,COL[j][1]-3)});
+    const h=Math.max(...cells.map(c=>c.img?1:c.lines.length))*4+3;
+    if(y+h>285){ doc.addPage(); head() }
+    let x=12;
+    cells.forEach((c,j)=>{
+      const w=COL[j][1];
+      if(c.img) doc.addImage(textImg(c.img,w-3),'PNG',x+1.5,y+1.2,w-3,4.5);
+      else doc.text(c.lines,x+1.5,y+4.6);
+      x+=w;
+    });
+    y+=h; doc.setDrawColor(200); doc.line(12,y,198,y);
+  });
+  const name='HHH6-'+tab+'-'+(cfilter==='all'?'all':cfilter.replace(/\s+/g,''))+'-'+today()+'.pdf';
+  const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  if(ios && navigator.canShare){
+    const f=new File([doc.output('blob')],name,{type:'application/pdf'});
+    if(navigator.canShare({files:[f]})){ navigator.share({files:[f]}).catch(()=>{}); return }
+  }
+  doc.save(name);
 }
 
 /* ======================= detail sheet ======================= */
@@ -506,7 +585,9 @@ $('#back').addEventListener('click',()=>$('#nf').classList.add('hide'));
 /* ======================= events ======================= */
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-open]'); if(!t) return;
-  if(t.dataset.tab){ tab=t.dataset.tab; LS.set('adm_tab',tab); filter='all'; render(); return }
+  if(t.dataset.tab){ tab=t.dataset.tab; LS.set('adm_tab',tab); filter='all'; cfilter='all'; render(); return }
+  if(t.dataset.c){ cfilter=t.dataset.c; renderList(); return }
+  if(t.id==='btnExport'){ exportPdf(); return }
   if(t.dataset.m){ mfilter=t.dataset.m; renderList(); return }
   if(t.dataset.f){ filter=t.dataset.f; render(); return }
   if(t.dataset.del){ delBooking(t.dataset.del); return }
