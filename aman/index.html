@@ -485,14 +485,14 @@ function exportDays(all){
   const rs=n=>'Rs '+Math.round(n||0).toLocaleString('en-IN');
   let y;
   data.forEach(([day,every],di)=>{
-    const rows=every.filter(x=>x.r.due<=0), hidden=every.length-rows.length;   // due wale PDF me nahi
+    const rows=every.filter(x=>x.r.paid>0||x.r.due<=0), hidden=every.length-rows.length;   // sirf not paid PDF me nahi
     if(di) doc.addPage();
     const tot=m=>every.reduce((a,x)=>a+x.pays.filter(p=>!m||p.method===m).reduce((b,p)=>b+p.amount,0),0);
     const early=rows.filter(x=>x.early).length;
     const head=()=>{
       doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text('HHH6 - '+dayName(day),12,14);
       doc.setFont('helvetica','normal'); doc.setFontSize(9);
-      doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length+(hidden?' | Due wale hidden: '+hidden:''),12,20);
+      doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length+(hidden?' | Not paid hidden: '+hidden:''),12,20);
       const other=tot()-tot('cash')-tot('upi');
       doc.text('Collection: '+rs(tot())+' | Cash: '+rs(tot('cash'))+' | UPI: '+rs(tot('upi'))+(other?' | Other: '+rs(other):''),12,25);
       doc.setFillColor(230,230,230); doc.rect(12,29,186,7,'F');
@@ -503,7 +503,7 @@ function exportDays(all){
     head();
     rows.forEach((o,i)=>{
       const vals=[i+1,o.r.name,TYPE[o.r.type],o.r.phone,o.pays.length?rs(o.sum):'-',o.mode||'-',o.r.due>0?rs(o.r.due):'-',
-        o.early?'Pehle registration ('+dayName(o.reg)+'), payment is date ko':''].map(v=>String(v==null?'':v));
+        [o.r.discount>0?'Less '+rs(o.r.discount):'', o.early?'Pehle registration ('+dayName(o.reg)+'), payment is date ko':''].filter(Boolean).join('. ')].map(v=>String(v==null?'':v));
       const cells=vals.map((v,j)=>/[^\x20-\x7e]/.test(v) ? {img:v} : {lines:doc.splitTextToSize(v,COL[j][1]-2)});
       const h=Math.max(...cells.map(c=>c.img?1:c.lines.length))*3.6+3;
       if(y+h>285){ doc.addPage(); head() }
