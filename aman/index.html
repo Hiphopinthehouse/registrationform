@@ -178,6 +178,11 @@ main{padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(
   </div>
   <main>
     <section class="card today" id="today"></section>
+    <section class="card today">
+      <h2><span>Date-wise PDF</span><input type="date" id="dwDate" value="2026-12-27"></h2>
+      <button class="btn" id="btnDay" style="margin-top:8px">⤓ Sirf is date ka PDF</button>
+      <button class="btn ghost" id="btnAllDays" style="margin-top:8px">⤓ Shuru se is date tak (date by date)</button>
+    </section>
     <button class="btn" id="btnNew" style="margin-bottom:10px">+ New booking</button>
     <div class="tabs">
       <button data-tab="camp">Camp<i id="nCamp"></i></button>
@@ -438,12 +443,80 @@ function exportPdf(){
     y+=h; doc.setDrawColor(200); doc.line(12,y,198,y);
   });
   const name='HHH6-'+tab+'-'+(cfilter==='all'?'all':cfilter.replace(/\s+/g,''))+'-'+today()+'.pdf';
+  savePdf(doc,name);
+}
+
+function savePdf(doc,name){
   const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   if(ios && navigator.canShare){
     const f=new File([doc.output('blob')],name,{type:'application/pdf'});
     if(navigator.canShare({files:[f]})){ navigator.share({files:[f]}).catch(()=>{}); return }
   }
   doc.save(name);
+}
+
+/* ======================= date-wise PDF (Camp + Battle + Viewers) ======================= */
+// Ek date me: us din ke naye registration + pehle ke registration jinka payment us din hua
+function dayRows(day){
+  const live=D.pays.filter(p=>!p.void&&p.kind==='pay');
+  return [...D.camp,...D.battle,...D.viewer].map(r=>{
+    const reg=istDay(r.ts), mine=live.filter(p=>p.type===r.type&&p.bid===r.id);
+    let pays=mine.filter(p=>istDay(p.ts||p.time)===day);
+    if(reg!==day && !pays.length) return null;
+    // purani booking jisme paisa mila hai par payment entry nahi: use registration wali date par gino
+    if(!mine.length && r.paid>0) pays=[{amount:r.paid,method:pm(r).length===1?pm(r)[0]:''}];
+    const sum=pays.reduce((a,p)=>a+p.amount,0);
+    const mode=[...new Set(pays.map(p=>PM[p.method]||p.method).filter(Boolean))];
+    return {r,reg,pays,sum,mode:mode.join(' + '),early:reg!==day};
+  }).filter(Boolean).sort((a,b)=>a.early-b.early || String(a.r.name).localeCompare(String(b.r.name)));
+}
+const dayName = d => d ? new Date(d+'T00:00:00Z').toLocaleDateString('en-IN',{timeZone:'UTC',day:'2-digit',month:'short',year:'numeric'}) : 'date nahi';
+function exportDays(all){
+  if(!window.jspdf) return toast('PDF library not loaded. Check internet and reopen.');
+  const sel=$('#dwDate').value;
+  if(!sel) return toast('Date chuniye');
+  let days=[sel];
+  if(all) days=[...new Set([...D.camp,...D.battle,...D.viewer].map(r=>istDay(r.ts))
+      .concat(D.pays.filter(p=>!p.void&&p.kind==='pay').map(p=>istDay(p.ts||p.time))))].filter(d=>d&&d<=sel).sort();
+  const data=days.map(d=>[d,dayRows(d)]).filter(x=>x[1].length);
+  if(!data.length) return toast('Is date ka koi record nahi');
+  const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});
+  const COL=[['#',8],['Name',39],['Type',17],['Phone',23],['Paid (date)',21],['Mode',20],['Due (now)',19],['Remark',39]];
+  const rs=n=>'Rs '+Math.round(n||0).toLocaleString('en-IN');
+  let y;
+  data.forEach(([day,rows],di)=>{
+    if(di) doc.addPage();
+    const tot=m=>rows.reduce((a,x)=>a+x.pays.filter(p=>!m||p.method===m).reduce((b,p)=>b+p.amount,0),0);
+    const early=rows.filter(x=>x.early).length;
+    const head=()=>{
+      doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text('HHH6 - '+dayName(day),12,14);
+      doc.setFont('helvetica','normal'); doc.setFontSize(9);
+      doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length,12,20);
+      const other=tot()-tot('cash')-tot('upi');
+      doc.text('Collection: '+rs(tot())+' | Cash: '+rs(tot('cash'))+' | UPI: '+rs(tot('upi'))+(other?' | Other: '+rs(other):''),12,25);
+      doc.setFillColor(230,230,230); doc.rect(12,29,186,7,'F');
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
+      let x=12; COL.forEach(([n,w])=>{ doc.text(n,x+1,33.6); x+=w });
+      doc.setFont('helvetica','normal'); y=36;
+    };
+    head();
+    rows.forEach((o,i)=>{
+      const vals=[i+1,o.r.name,TYPE[o.r.type],o.r.phone,o.pays.length?rs(o.sum):'-',o.mode||'-',o.r.due>0?rs(o.r.due):'-',
+        o.early?'Pehle registration ('+dayName(o.reg)+'), payment is date ko':''].map(v=>String(v==null?'':v));
+      const cells=vals.map((v,j)=>/[^\x20-\x7e]/.test(v) ? {img:v} : {lines:doc.splitTextToSize(v,COL[j][1]-2)});
+      const h=Math.max(...cells.map(c=>c.img?1:c.lines.length))*3.6+3;
+      if(y+h>285){ doc.addPage(); head() }
+      let x=12;
+      cells.forEach((c,j)=>{
+        const w=COL[j][1];
+        if(c.img) doc.addImage(textImg(c.img,w-2),'PNG',x+1,y+1,w-2,4.5);
+        else doc.text(c.lines,x+1,y+4.2);
+        x+=w;
+      });
+      y+=h; doc.setDrawColor(200); doc.line(12,y,198,y);
+    });
+  });
+  savePdf(doc,'HHH6-'+(all?'datewise-till-':'date-')+sel+'.pdf');
 }
 
 /* ======================= detail sheet ======================= */
@@ -588,6 +661,7 @@ document.addEventListener('click',async e=>{
   if(t.dataset.tab){ tab=t.dataset.tab; LS.set('adm_tab',tab); filter='all'; cfilter='all'; render(); return }
   if(t.dataset.c){ cfilter=t.dataset.c; renderList(); return }
   if(t.id==='btnExport'){ exportPdf(); return }
+  if(t.id==='btnDay'||t.id==='btnAllDays'){ exportDays(t.id==='btnAllDays'); return }
   if(t.dataset.m){ mfilter=t.dataset.m; renderList(); return }
   if(t.dataset.f){ filter=t.dataset.f; render(); return }
   if(t.dataset.del){ delBooking(t.dataset.del); return }
