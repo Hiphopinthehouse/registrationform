@@ -484,14 +484,15 @@ function exportDays(all){
   const COL=[['#',8],['Name',39],['Type',17],['Phone',23],['Paid (date)',21],['Mode',20],['Due (now)',19],['Remark',39]];
   const rs=n=>'Rs '+Math.round(n||0).toLocaleString('en-IN');
   let y;
-  data.forEach(([day,rows],di)=>{
+  data.forEach(([day,every],di)=>{
+    const rows=every.filter(x=>x.r.due<=0), hidden=every.length-rows.length;   // due wale PDF me nahi
     if(di) doc.addPage();
-    const tot=m=>rows.reduce((a,x)=>a+x.pays.filter(p=>!m||p.method===m).reduce((b,p)=>b+p.amount,0),0);
+    const tot=m=>every.reduce((a,x)=>a+x.pays.filter(p=>!m||p.method===m).reduce((b,p)=>b+p.amount,0),0);
     const early=rows.filter(x=>x.early).length;
     const head=()=>{
       doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text('HHH6 - '+dayName(day),12,14);
       doc.setFont('helvetica','normal'); doc.setFontSize(9);
-      doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length,12,20);
+      doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length+(hidden?' | Due wale hidden: '+hidden:''),12,20);
       const other=tot()-tot('cash')-tot('upi');
       doc.text('Collection: '+rs(tot())+' | Cash: '+rs(tot('cash'))+' | UPI: '+rs(tot('upi'))+(other?' | Other: '+rs(other):''),12,25);
       doc.setFillColor(230,230,230); doc.rect(12,29,186,7,'F');
