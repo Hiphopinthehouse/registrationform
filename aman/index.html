@@ -489,20 +489,33 @@ function exportDays(all){
     if(di) doc.addPage();
     const tot=m=>every.reduce((a,x)=>a+x.pays.filter(p=>!m||p.method===m).reduce((b,p)=>b+p.amount,0),0);
     const early=rows.filter(x=>x.early).length;
+    const grp=x=>{ const t=x.r.type, c=String(x.r.category||'');
+      return t!=='battle' ? TYPE[t] : 'Battle - '+(c.startsWith('Both')?'Both (Hip Hop + RYS)':c||'category nahi') };
+    const ORDER=['Camp','Battle - Hip Hop','Battle - RYS','Battle - Both (Hip Hop + RYS)','Battle - category nahi','Viewer'];
+    rows.sort((a,b)=>ORDER.indexOf(grp(a))-ORDER.indexOf(grp(b)));
+    const cnt=g=>rows.filter(x=>grp(x)===g).length, both=cnt(ORDER[3]);
     const head=()=>{
       doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.text('HHH6 - '+dayName(day),12,14);
       doc.setFont('helvetica','normal'); doc.setFontSize(9);
       doc.text('Naye registration: '+(rows.length-early)+' | Pehle ke registration (payment is date): '+early+' | Total: '+rows.length+(hidden?' | Not paid hidden: '+hidden:''),12,20);
       const other=tot()-tot('cash')-tot('upi');
       doc.text('Collection: '+rs(tot())+' | Cash: '+rs(tot('cash'))+' | UPI: '+rs(tot('upi'))+(other?' | Other: '+rs(other):''),12,25);
-      doc.setFillColor(230,230,230); doc.rect(12,29,186,7,'F');
+      doc.text('Battle: Hip Hop '+(cnt(ORDER[1])+both)+' | RYS '+(cnt(ORDER[2])+both)+' (dono me '+both+' Both wale shamil)',12,30);
+      doc.setFillColor(230,230,230); doc.rect(12,34,186,7,'F');
       doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
-      let x=12; COL.forEach(([n,w])=>{ doc.text(n,x+1,33.6); x+=w });
-      doc.setFont('helvetica','normal'); y=36;
+      let x=12; COL.forEach(([n,w])=>{ doc.text(n,x+1,38.6); x+=w });
+      doc.setFont('helvetica','normal'); y=41;
     };
     head();
-    rows.forEach((o,i)=>{
-      const vals=[i+1,o.r.name,TYPE[o.r.type],o.r.phone,o.pays.length?rs(o.sum):'-',o.mode||'-',o.r.due>0?rs(o.r.due):'-',
+    let last='', no=0;
+    rows.forEach(o=>{
+      const g=grp(o);
+      if(g!==last){
+        if(y+18>285){ doc.addPage(); head() }
+        last=g; no=0;
+        doc.setFont('helvetica','bold'); doc.text(g+': '+cnt(g),13,y+5); doc.setFont('helvetica','normal'); y+=7;
+      }
+      const vals=[++no,o.r.name,TYPE[o.r.type],o.r.phone,o.pays.length?rs(o.sum):'-',o.mode||'-',o.r.due>0?rs(o.r.due):'-',
         [o.r.discount>0?'Less '+rs(o.r.discount):'', o.early?'Pehle registration ('+dayName(o.reg)+'), payment is date ko':''].filter(Boolean).join('. ')].map(v=>String(v==null?'':v));
       const cells=vals.map((v,j)=>/[^\x20-\x7e]/.test(v) ? {img:v} : {lines:doc.splitTextToSize(v,COL[j][1]-2)});
       const h=Math.max(...cells.map(c=>c.img?1:c.lines.length))*3.6+3;
